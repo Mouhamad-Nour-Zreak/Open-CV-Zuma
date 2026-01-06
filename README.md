@@ -1,3 +1,5 @@
+# TO-DO Before using the project : 
+
 # Usage of the Framework : 
 
 ## from OpenCV_FW import *
@@ -10,3 +12,6 @@
 ## 2. Windows : venv\Scripts\Activate.ps1
 
 ## 3. pip install -r requirements.txt
+
+
+#### make project editable : pip install -e
