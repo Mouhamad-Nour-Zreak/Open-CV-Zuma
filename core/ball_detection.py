@@ -4,15 +4,39 @@ import numpy as np
 
 class BallDetector:
     def __init__(self):
-        # النسب المئوية لحجم الكرة مقارنة بعرض الشاشة
-        # هذا يجعل الكود يعمل مع أي دقة شاشة
-        self.rel_min_dist = 0.025  # المسافة بين الكرات كنسبة
-        self.rel_min_rad = 0.015  # أقل نصف قطر كنسبة
-        self.rel_max_rad = 0.040  # أكبر نصف قطر كنسبة
+        
+        self.rel_min_dist = 0.025  
+        self.rel_min_rad = 0.015  
+        self.rel_max_rad = 0.040  
 
-        self.param1 = 50  # تم الرفع لأن CLAHE يزيد حدة الحواف
-        self.param2 = 28  # حساسية عالية لالتقاط كل الكرات
-        self.radius_tolerance = 1
+        self.param1 = 50  
+        self.param2 = 25 
+        self.radius_tolerance_ratio = 0.15  
+
+    def non_max_suppression(self, circles, overlap_thresh=0.4):
+
+        if len(circles) == 0:
+            return []
+
+        picked = []
+        for i, circle in enumerate(circles):
+            x, y, r = circle
+            kept = True
+            for existing in picked:
+                ex, ey, er = existing
+                
+                dist = np.sqrt((x - ex)**2 + (y - ey)**2)
+                
+                min_dist_allowed = (r + er) * (1 - overlap_thresh)
+                
+                if dist < min_dist_allowed:
+                    kept = False
+                    break
+            
+            if kept:
+                picked.append(circle)
+                
+        return np.array(picked)
 
     def detect(self, frame):
         if frame is None:
@@ -20,7 +44,6 @@ class BallDetector:
 
         height, width = frame.shape[:2]
 
-        # 1. حساب القيم الديناميكية بناء على حجم النافذة الحالي
         min_dist = int(width * self.rel_min_dist)
         min_radius = int(width * self.rel_min_rad)
         max_radius = int(width * self.rel_max_rad)
@@ -28,16 +51,12 @@ class BallDetector:
         if min_dist < 10:
             min_dist = 10
 
-        # 2. التحويل للرمادي
         gray = cv.cvtColor(frame, cv.COLOR_BGR2GRAY)
 
-        # 3. التحسين الجوهري: CLAHE
-        # هذا السطر هو الذي سيجعل الكرات الزرقاء والخضراء تظهر بوضوح
         clahe = cv.createCLAHE(clipLimit=4.0, tileGridSize=(8, 8))
         enhanced_gray = clahe.apply(gray)
 
-        # 4. غباش خفيف لإزالة ضجيج التحسين
-        blurred = cv.GaussianBlur(enhanced_gray, (7, 7), 1.5)
+        blurred = cv.bilateralFilter(enhanced_gray, 9, 75, 75)
 
         circles = cv.HoughCircles(
             blurred,
@@ -55,19 +74,23 @@ class BallDetector:
 
             if len(circles) == 0:
                 return []
-
-            # ---------------------------------------------------------
-            # منطق الفلترة (Most Common Radius) الذي أثبت نجاحه
-            # ---------------------------------------------------------
+            
             radii = circles[:, 2]
             counts = np.bincount(radii)
             common_radius = np.argmax(counts)
+            
+            tol = max(2, int(common_radius * self.radius_tolerance_ratio))
 
-            filtered_circles = []
+            radius_filtered = []
             for x, y, r in circles:
-                if abs(int(r) - common_radius) <= self.radius_tolerance:
-                    filtered_circles.append([x, y, r])
+                if abs(int(r) - common_radius) <= tol:
+                    radius_filtered.append([x, y, r])
+            
+            if not radius_filtered:
+                return []
 
-            return np.array(filtered_circles)
+            final_circles = self.non_max_suppression(radius_filtered)
+
+            return final_circles
 
         return []

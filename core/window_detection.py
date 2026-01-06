@@ -1,9 +1,7 @@
 import cv2 as cv
 import numpy as np
 import mss
-import mss.tools
 import OpenCV_FW as fw
-import time
 
 
 class GameWindowDetector:
@@ -34,7 +32,6 @@ class GameWindowDetector:
         self.ANCHOR_OFFSET_Y = 5  # Buffer for borders # -(self.game_h - self.tmpl_h)
 
     def find_game_container(self):
-        print(self.sct.monitors)
         monitor = self.sct.monitors[1]
 
         try:
