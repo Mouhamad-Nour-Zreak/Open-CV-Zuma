@@ -7,12 +7,18 @@ import time
 
 
 class GameWindowDetector:
-    def __init__(self, template_path="images/header_template.png"):
+    def __init__(
+        self,
+        template_path="images/header_template.png",
+        game_path="images/game_template.png",
+    ):
         try:
             self.template = fw.readImage(path=template_path)
-            if self.template is None:
-                raise FileNotFoundError("Empty template")
+            self.game = fw.readImage(path=game_path)
+            if self.template is None or self.game is None:
+                raise FileNotFoundError("Image Not Found!")
             self.tmpl_h, self.tmpl_w = self.template.shape[:2]
+            self.game_h, self.game_w = self.game.shape[:2]
         except Exception as e:
             print(f"Error loading template: {e}")
             exit()
@@ -21,13 +27,14 @@ class GameWindowDetector:
         self.game_area = None
         self.last_header_pos = None
 
-        self.REF_GAME_W = 697
-        self.REF_GAME_H = 531
+        self.REF_GAME_W = self.game_w
+        self.REF_GAME_H = self.game_h
 
-        self.ANCHOR_OFFSET_X = 622
-        self.ANCHOR_OFFSET_Y = 10
+        self.ANCHOR_OFFSET_X = self.game_w - self.tmpl_w - 10  # -10 is Buffer for borders
+        self.ANCHOR_OFFSET_Y = 5  # Buffer for borders # -(self.game_h - self.tmpl_h)
 
     def find_game_container(self):
+        print(self.sct.monitors)
         monitor = self.sct.monitors[1]
 
         try:
@@ -75,7 +82,7 @@ class GameWindowDetector:
         roi_h = int(self.tmpl_h + (margin * 2))
         roi_x2 = roi_x1 + roi_w
         roi_y2 = roi_y1 + roi_h
-        
+
         safe_x1 = max(monitor["left"], roi_x1)
         safe_y1 = max(monitor["top"], roi_y1)
         safe_x2 = min(monitor["left"] + monitor["width"], roi_x2)
@@ -164,13 +171,10 @@ class GameWindowDetector:
 
         if vis_w <= 0 or vis_h <= 0:
             return None
-
-        # 3. محاولة الالتقاط الآمن
-        # استخدام Tuple (x1, y1, x2, y2)
+        
         bbox = (safe_ix, safe_iy, safe_iex, safe_iey)
 
         try:
-            # print(f"DEBUG: Attempting grab {bbox}") # فعل هذا السطر إذا استمر الخطأ
             sct_img = self.sct.grab(bbox)
             img_crop = np.array(sct_img)
 
@@ -183,49 +187,51 @@ class GameWindowDetector:
             print(f"CRASH AVOIDED: {e}")
             return None
 
-        # 4. بناء الكانفاس
         canvas = np.zeros((th, tw, 3), dtype=np.uint8)
 
-        # حساب أين نضع الصورة الملتقطة داخل الكانفاس
         paste_x = max(0, safe_ix - tx)
         paste_y = max(0, safe_iy - ty)
 
         p_end_x = min(paste_x + vis_w, tw)
         p_end_y = min(paste_y + vis_h, th)
 
-        # تصحيح الأبعاد النهائية لتجنب ValueError
         req_h = p_end_y - paste_y
         req_w = p_end_x - paste_x
 
-        # قص المصدر ليطابق الهدف
         final_crop = img_crop[:req_h, :req_w]
 
         try:
             canvas[paste_y:p_end_y, paste_x:p_end_x] = final_crop
         except ValueError:
-            pass  # تخطي الإطار الفاسد
+            pass
 
         return cv.resize(canvas, (self.REF_GAME_W, self.REF_GAME_H))
 
 
 def runWindowDetection(detector: GameWindowDetector):
-    print("Initializing...")
+    def decorator(pipeline_func):
+        def wrapper():
+            print("Initializing...")
 
-    while True:
-        if detector.game_area is not None:
-            if not detector.track_window():
-                print("Lost tracking! Switching to Full Scan...")
-                detector.game_area = None
+            while True:
+                if detector.game_area is not None:
+                    if not detector.track_window():
+                        print("Lost tracking! Switching to Full Scan...")
+                        detector.game_area = None
 
-        if detector.game_area is None:
-            if detector.find_game_container():
-                print(f"Window Locked! Scale: {detector.game_area['scale']:.2f}")
+                if detector.game_area is None:
+                    if detector.find_game_container():
+                        print(f"Window Locked! Scale: {detector.game_area['scale']:.2f}")
 
-        frame = detector.get_normalized_frame()
-        if frame is not None:
-            cv.imshow("Zuma Vision", frame)
+                frame = detector.get_normalized_frame()
+                if frame is not None:
+                    pipeline_func(frame)
 
-        if cv.waitKey(1) & 0xFF == ord("q"):
-            break
+                if cv.waitKey(1) & 0xFF == ord("q"):
+                    break
 
-    cv.destroyAllWindows()
+            cv.destroyAllWindows()
+
+        return wrapper
+
+    return decorator

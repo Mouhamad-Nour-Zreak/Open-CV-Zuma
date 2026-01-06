@@ -24,42 +24,25 @@ def draw_results(frame, labeled_balls):
     return frame
 
 
-def main_loop(detector):
+if __name__ == "__main__":
+    detector = GameWindowDetector()
     ball_detector = BallDetector()
     color_classifier = ColorClassifier()
 
     print("System Running: Geometric Consensus + Color Validation Mode")
 
-    while True:
-        if detector.game_area is not None:
-            if not detector.track_window():
-                detector.game_area = None
+    @runWindowDetection(detector)
+    def processing_pipeline(frame):
+        # 1. المرحلة الهندسية: التقاط + عزل الشواذ بالحجم
+        size_filtered_circles = ball_detector.detect(frame)
 
-        if detector.game_area is None:
-            if detector.find_game_container():
-                print(f"Locked! Scale: {detector.game_area['scale']:.2f}")
+        # 2. المرحلة اللونية: مطابقة مع المراجع + عزل الشواذ باللون
+        final_balls = color_classifier.validate_and_classify(
+            frame, size_filtered_circles
+        )
 
-        frame = detector.get_normalized_frame()
+        # 3. الرسم النهائي
+        output = draw_results(frame, final_balls)
+        cv.imshow("Zuma Vision Bot", output)
 
-        if frame is not None:
-            # 1. المرحلة الهندسية: التقاط + عزل الشواذ بالحجم
-            size_filtered_circles = ball_detector.detect(frame)
-
-            # 2. المرحلة اللونية: مطابقة مع المراجع + عزل الشواذ باللون
-            final_balls = color_classifier.validate_and_classify(
-                frame, size_filtered_circles
-            )
-
-            # 3. الرسم النهائي
-            output = draw_results(frame, final_balls)
-            cv.imshow("Zuma Vision Bot", output)
-
-        if cv.waitKey(1) & 0xFF == ord("q"):
-            break
-
-    cv.destroyAllWindows()
-
-
-if __name__ == "__main__":
-    detector = GameWindowDetector()
-    main_loop(detector)
+    processing_pipeline()
