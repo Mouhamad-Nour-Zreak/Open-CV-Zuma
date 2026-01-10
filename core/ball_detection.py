@@ -13,6 +13,13 @@ class BallDetector:
         self.param2 = 25 
         self.radius_tolerance_ratio = 0.15  
 
+        # Path Filtering
+        self.path_distance_map = None
+        self.max_path_deviation = 20.0  # Pixels allowed from center
+
+    def set_path_distance_map(self, distance_map):
+        self.path_distance_map = distance_map
+
     def non_max_suppression(self, circles, overlap_thresh=0.4):
 
         if len(circles) == 0:
@@ -25,7 +32,8 @@ class BallDetector:
             for existing in picked:
                 ex, ey, er = existing
                 
-                dist = np.sqrt((x - ex)**2 + (y - ey)**2)
+                # Cast to float to avoid uint16 overflow during subtraction
+                dist = np.sqrt((float(x) - float(ex))**2 + (float(y) - float(ey))**2)
                 
                 min_dist_allowed = (r + er) * (1 - overlap_thresh)
                 
@@ -75,6 +83,24 @@ class BallDetector:
             if len(circles) == 0:
                 return []
             
+            # --- Path Filtering Strategy (Distance Map) ---
+            if self.path_distance_map is not None:
+                path_filtered = []
+                h, w = self.path_distance_map.shape
+                for circle in circles:
+                    cx, cy, r = circle
+                    # Check bounds
+                    if 0 <= cy < h and 0 <= cx < w:
+                        dist = self.path_distance_map[cy, cx]
+                        # Allow deviation relative to ball size or fixed
+                        # Using fixed deviation is safer for now, or max(fixed, r*0.5)
+                        if dist <= self.max_path_deviation:
+                            path_filtered.append(circle)
+                circles = np.array(path_filtered)
+            
+            if len(circles) == 0:
+                return []
+
             radii = circles[:, 2]
             counts = np.bincount(radii)
             common_radius = np.argmax(counts)

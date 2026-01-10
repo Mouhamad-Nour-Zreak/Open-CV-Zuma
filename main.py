@@ -1,7 +1,9 @@
 import cv2 as cv
+import numpy as np
 from core.window_detection import GameWindowDetector, runWindowDetection
 from core.ball_detection import BallDetector
 from core.color_recognition import ColorClassifier
+from core.path_detection import PathDetection
 
 
 def draw_results(frame, labeled_balls):
@@ -28,21 +30,71 @@ if __name__ == "__main__":
     detector = GameWindowDetector()
     ball_detector = BallDetector()
     color_classifier = ColorClassifier()
+    path_detector = PathDetection()
 
-    print("System Running: Geometric Consensus + Color Validation Mode")
+    print("System Running: Geometric Consensus + Color Validation + Path Filtering Mode")
+    
+    path_detected = False
+    path_vis = None
 
     @runWindowDetection(detector)
     def processing_pipeline(frame):
-        # 1. المرحلة الهندسية: التقاط + عزل الشواذ بالحجم
+        global path_detected
+        global path_vis
+
+        # 0. Path Initialization (Run Once)
+        if not path_detected:
+            print("Attempting to map the path...")
+            dist_map = path_detector.get_path_distance_map(frame)
+            if dist_map is not None:
+                ball_detector.set_path_distance_map(dist_map)
+                path_detected = True
+                print("Path mapped successfully! Distance Filter Active.")
+                
+                # Create Visualization: Distance Map -> Color Heatmap
+                # Normalize distance to 0-255 range for visibility
+                norm_dist = cv.normalize(dist_map, None, 0, 255, cv.NORM_MINMAX)
+                norm_dist = np.uint8(norm_dist)
+                # Invert so path (low distance) is hot/bright or use specific colormap
+                # BONE: White(low) -> Black(high). Path will be white.
+                path_vis = cv.applyColorMap(norm_dist, cv.COLORMAP_MAGMA)
+                cv.putText(path_vis, "Path Distance Map", (10, 30), 
+                           cv.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+            else:
+                print("Path detection failed. Retrying next frame...")
+
+        # 1. Geometric Stage: Detection + Size Filtering + Path Filtering
         size_filtered_circles = ball_detector.detect(frame)
 
-        # 2. المرحلة اللونية: مطابقة مع المراجع + عزل الشواذ باللون
+        # 2. Color Stage: Matching + Color Outlier Rejection
         final_balls = color_classifier.validate_and_classify(
             frame, size_filtered_circles
         )
 
-        # 3. الرسم النهائي
+        # 2.5 Motion Learning: Update Path
+        if path_detected:
+            new_map = path_detector.update_path_with_motion(final_balls)
+            if new_map is not None:
+                # Update logic
+                ball_detector.set_path_distance_map(new_map)
+                
+                # Update Visualization
+                norm_dist = cv.normalize(new_map, None, 0, 255, cv.NORM_MINMAX)
+                norm_dist = np.uint8(norm_dist)
+                path_vis = cv.applyColorMap(norm_dist, cv.COLORMAP_JET)
+                cv.putText(path_vis, "Path Distance Map (Learning)", (10, 30), 
+                           cv.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+                # print("Path Updated via Motion!") # Optional: Reduce console spam
+
+        # 3. Final Drawing
         output = draw_results(frame, final_balls)
-        cv.imshow("Zuma Vision Bot", output)
+        
+        # Combine Output with Path Visualization if available
+        if path_vis is not None:
+            # Ensure dimensions match (should match as frame size is constant)
+            combined_view = np.hstack([output, path_vis])
+            cv.imshow("Zuma Vision Bot", combined_view)
+        else:
+            cv.imshow("Zuma Vision Bot", output)
 
     processing_pipeline()
