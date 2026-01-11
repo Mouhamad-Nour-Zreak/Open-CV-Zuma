@@ -71,3 +71,42 @@ class ColorClassifier:
                 )
 
         return final_balls
+
+    def classify_pixel(self, frame, x, y):
+        """
+        Takes a pixel coordinate (x, y), samples the local color area, 
+        and returns the string name and the display RGB color.
+        """
+        if frame is None:
+            return "Unknown", (128, 128, 128)
+
+        height, width = frame.shape[:2]
+        if not (0 <= x < width and 0 <= y < height):
+            return "Out of Bounds", (128, 128, 128)
+
+        # Convert the frame to HSV for classification
+        hsv_frame = cv.cvtColor(frame, cv.COLOR_BGR2HSV)
+        
+        # Sample a small 5x5 ROI around the point to be more robust than a single pixel
+        roi_size = 2
+        y1, y2 = max(0, y - roi_size), min(height, y + roi_size + 1)
+        x1, x2 = max(0, x - roi_size), min(width, x + roi_size + 1)
+        
+        # Calculate the mean HSV value in this small neighborhood
+        roi = hsv_frame[y1:y2, x1:x2]
+        mean_hsv = cv.mean(roi)[:3]
+        h, s, v = mean_hsv
+
+        ball_color = "Unknown"
+        
+        # Logic to check against your existing ranges
+        for name, (lower, upper) in self.colors.items():
+            target_name = "Red" if name == "Red_Alt" else name
+            if (lower[0] <= h <= upper[0] and 
+                lower[1] <= s <= upper[1] and 
+                lower[2] <= v <= upper[2]):
+                ball_color = target_name
+                break
+
+        # Return the string name and the BGR tuple for display
+        return ball_color, self.display_colors.get(ball_color, (128, 128, 128))
