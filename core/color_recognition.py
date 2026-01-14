@@ -6,15 +6,16 @@ class ColorClassifier:
     def __init__(self):
         self.colors = {
             "Red": ([0, 60, 40], [10, 255, 255]),
-            "Red_Alt": ([170, 60, 40], [180, 255, 255]),
-            "Blue": ([85, 40, 40], [135, 255, 255]),
-            "Green": ([35, 40, 40], [85, 255, 255]),
-            "Yellow": ([15, 60, 60], [35, 255, 255]),
+            "Orange": ([11, 100, 100], [22, 255, 255]),
+            "Blue": ([100, 40, 40], [135, 255, 255]),
+            "Green": ([50, 40, 40], [85, 255, 255]),
+            "Yellow": ([15, 60, 60], [45, 255, 255]),
             "Purple": ([135, 40, 40], [165, 255, 255]),
         }
 
         self.display_colors = {
             "Red": (0, 0, 255),
+            "Orange": (0, 165, 255),
             "Blue": (255, 0, 0),
             "Green": (0, 255, 0),
             "Yellow": (0, 255, 255),
@@ -74,7 +75,7 @@ class ColorClassifier:
 
     def classify_pixel(self, frame, x, y):
         """
-        Takes a pixel coordinate (x, y), samples the local color area, 
+        Takes a pixel coordinate (x, y), samples the local color area,
         and returns the string name and the display RGB color.
         """
         if frame is None:
@@ -86,25 +87,27 @@ class ColorClassifier:
 
         # Convert the frame to HSV for classification
         hsv_frame = cv.cvtColor(frame, cv.COLOR_BGR2HSV)
-        
+
         # Sample a small 5x5 ROI around the point to be more robust than a single pixel
         roi_size = 2
         y1, y2 = max(0, y - roi_size), min(height, y + roi_size + 1)
         x1, x2 = max(0, x - roi_size), min(width, x + roi_size + 1)
-        
+
         # Calculate the mean HSV value in this small neighborhood
         roi = hsv_frame[y1:y2, x1:x2]
         mean_hsv = cv.mean(roi)[:3]
         h, s, v = mean_hsv
 
         ball_color = "Unknown"
-        
+
         # Logic to check against your existing ranges
         for name, (lower, upper) in self.colors.items():
             target_name = "Red" if name == "Red_Alt" else name
-            if (lower[0] <= h <= upper[0] and 
-                lower[1] <= s <= upper[1] and 
-                lower[2] <= v <= upper[2]):
+            if (
+                lower[0] <= h <= upper[0]
+                and lower[1] <= s <= upper[1]
+                and lower[2] <= v <= upper[2]
+            ):
                 ball_color = target_name
                 break
 

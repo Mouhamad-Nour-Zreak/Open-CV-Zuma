@@ -1,198 +1,193 @@
 import cv2 as cv
 import numpy as np
 import os
-from core.color_recognition import ColorClassifier
-import matplotlib.pyplot as plt
 
 class FrogDetector:
-    def __init__(self, template_folder):
-        """
-        Loads all images from a folder to use as multiple frog templates.
-        """
-        self.orb = cv.ORB_create(nfeatures=1000)
-        # Use FLANN for faster matching in real-time scenarios
-        FLANN_INDEX_LSH = 6
-        index_params = dict(algorithm=FLANN_INDEX_LSH, 
-                            table_number=6, key_size=12, multi_probe_level=1)
+    def __init__(self, reference_paths=["images/frog.png", "images/frog_2.png"], min_match_count=10):
+        self.min_match_count = min_match_count
+        self.references = []
+        self.max_ref_size = 0
+        
+        # Handle single path string input for backward compatibility
+        if isinstance(reference_paths, str):
+            reference_paths = [reference_paths]
+            
+        # 1. Initialize Feature Detector (SIFT is robust to rotation/scale)
+        self.detector = cv.SIFT_create()
+
+        # 2. Initialize Matcher (FLANN or BF)
+        FLANN_INDEX_KDTREE = 1
+        index_params = dict(algorithm=FLANN_INDEX_KDTREE, trees=5)
         search_params = dict(checks=50)
-        self.flann = cv.FlannBasedMatcher(index_params, search_params)
+        self.matcher = cv.FlannBasedMatcher(index_params, search_params)
 
-        self.frog_center = None
-        
-        self.templates_data = []
-        print("Loading and Processing Frog Templates...")
-        self.load_templates(template_folder)
+        # 3. Load References and Compute Features
+        for path in reference_paths:
+            if not os.path.exists(path):
+                print(f"WARNING: Frog reference image not found at {path}")
+                continue
+            
+            img = cv.imread(path, cv.IMREAD_GRAYSCALE)
+            if img is None:
+                print(f"WARNING: Could not load image at {path}")
+                continue
+                
+            kp, des = self.detector.detectAndCompute(img, None)
+            if des is None:
+                print(f"WARNING: No descriptors found in {path}")
+                continue
+            
+            h, w = img.shape
+            self.max_ref_size = max(self.max_ref_size, max(h, w))
 
-    def load_templates(self, folder):
-        if not os.path.exists(folder):
-            print(f"Error: Folder {folder} not found.")
-            return
+            self.references.append({
+                'img': img,
+                'kp': kp,
+                'des': des,
+                'path': path
+            })
 
-        for filename in os.listdir(folder):
-            if filename.endswith(('.png', '.jpg', '.jpeg')):
-                path = os.path.join(folder, filename)
-                img = cv.imread(path, cv.IMREAD_GRAYSCALE)
-                if img is not None:
-                    kp, des = self.orb.detectAndCompute(img, None)
-                    if des is not None:
-                        self.templates_data.append({
-                            "kp": kp, "des": des, "shape": img.shape[:2], "name": filename
-                        })
-        print(f"Loaded {len(self.templates_data)} frog templates.")
+        if not self.references:
+            print("ERROR: No valid frog reference images loaded.")
 
-    def detect(self, frame):
+        self.last_position = None
+        self.last_angle = 0.0
+
+    def detect_position(self, frame, debug=False):
         """
-        Detects the frog by comparing the frame against all loaded templates.
-        Returns (x, y) center of the best match.
+        Detects the frog using SIFT feature matching on the FULL FRAME.
+        Updates self.last_position.
+        Returns: (center_x, center_y)
         """
+        if not self.references or frame is None:
+            return None
+
+        # Work on grayscale
         gray_frame = cv.cvtColor(frame, cv.COLOR_BGR2GRAY)
-        kp_frame, des_frame = self.orb.detectAndCompute(gray_frame, None)
         
-        if des_frame is None or len(des_frame) < 10:
+        # Detect keypoints in the current frame
+        kp_frame, des_frame = self.detector.detectAndCompute(gray_frame, None)
+        
+        if des_frame is None or len(des_frame) < self.min_match_count:
             return None
 
-        best_center = None
-        max_good_matches = 0
+        best_match_count = 0
+        best_good_matches = []
+        best_ref = None
 
-        for temp in self.templates_data:
-            # KNN Match for Lowe's Ratio Test
-            matches = self.flann.knnMatch(temp["des"], des_frame, k=2)
-            
-            # Apply Lowe's ratio test (filter out ambiguous matches)
+        # Iterate over all references to find the best match
+        for ref in self.references:
+            matches = self.matcher.knnMatch(ref['des'], des_frame, k=2)
+
+            # Store all the good matches as per Lowe's ratio test.
             good_matches = []
-            for m_n in matches:
-                if len(m_n) == 2:
-                    m, n = m_n
-                    if m.distance < 0.75 * n.distance:
-                        good_matches.append(m)
+            for m, n in matches:
+                if m.distance < 0.7 * n.distance:
+                    good_matches.append(m)
+            
+            if len(good_matches) > best_match_count:
+                best_match_count = len(good_matches)
+                best_good_matches = good_matches
+                best_ref = ref
 
-            # If this template has the most 'good' matches, use it for Homography
-            if len(good_matches) > max_good_matches and len(good_matches) >= 10:
-                max_good_matches = len(good_matches)
+        if best_ref is not None and best_match_count >= self.min_match_count:
+            # Extract location of good matches
+            src_pts = np.float32([best_ref['kp'][m.queryIdx].pt for m in best_good_matches]).reshape(-1, 1, 2)
+            dst_pts = np.float32([kp_frame[m.trainIdx].pt for m in best_good_matches]).reshape(-1, 1, 2)
+
+            # Find Homography
+            M, mask = cv.findHomography(src_pts, dst_pts, cv.RANSAC, 5.0)
+            
+            if M is not None:
+                # 1. Get the center of the frog
+                h, w = best_ref['img'].shape
+                pts = np.float32([[0, 0], [0, h-1], [w-1, h-1], [w-1, 0]]).reshape(-1, 1, 2)
+                dst = cv.perspectiveTransform(pts, M)
                 
-                src_pts = np.float32([temp["kp"][m.queryIdx].pt for m in good_matches]).reshape(-1, 1, 2)
-                dst_pts = np.float32([kp_frame[m.trainIdx].pt for m in good_matches]).reshape(-1, 1, 2)
+                center = np.mean(dst, axis=0).flatten()
+                center_x, center_y = int(center[0]), int(center[1])
+                self.last_position = (center_x, center_y)
 
-                M, mask = cv.findHomography(src_pts, dst_pts, cv.RANSAC, 5.0)
-                
-                if M is not None:
-                    h, w = temp["shape"]
-                    pts = np.float32([[0, 0], [0, h-1], [w-1, h-1], [w-1, 0]]).reshape(-1, 1, 2)
-                    dst = cv.perspectiveTransform(pts, M)
-                    
-                    center = np.mean(dst, axis=0)[0]
-                    best_center = (int(center[0]), int(center[1]))
-        # MARK: get frog ball color
-        self.frog_center = best_center
-        return best_center 
+                # Update angle as well since we have it
+                angle_rad = np.arctan2(M[1, 0], M[0, 0])
+                angle_deg = np.degrees(angle_rad)
+                self.last_angle = angle_deg
 
+                if debug:
+                    self._draw_debug(frame, dst, center_x, center_y, angle_deg)
 
-    def get_next_ball(self, frame):
+                return (center_x, center_y)
+
+        return None
+
+    def get_angle(self, frame, debug=False):
         """
-        Crops the area around the frog and detects the ball it is holding.
+        Efficiently detects the frog's angle using SIFT on a localized ROI.
+        Requires detect_position() to have found the frog first.
+        Returns: angle_degrees
         """
-        if self.frog_center is None:
+        if self.last_position is None or frame is None:
             return None
 
-        x, y = self.frog_center
-        # Define a crop size slightly larger than the frog's mouth area
-        roi_size = 40 
-        roi = frame[y-roi_size : y+roi_size, x-roi_size : x+roi_size]
+        cx, cy = self.last_position
+        roi_half_size = int(self.max_ref_size * 0.8) # Padding factor
         
-        if roi.size == 0:
-            return None
+        h_frame, w_frame = frame.shape[:2]
+        x1 = max(0, cx - roi_half_size)
+        y1 = max(0, cy - roi_half_size)
+        x2 = min(w_frame, cx + roi_half_size)
+        y2 = min(h_frame, cy + roi_half_size)
 
-        # Pre-process for Hough Circles
-        gray_roi = cv.cvtColor(roi, cv.COLOR_BGR2GRAY)
-        blurred = cv.medianBlur(gray_roi, 5)
+        # Sanity check for small ROI
+        if (x2 - x1) < self.max_ref_size * 0.5 or (y2 - y1) < self.max_ref_size * 0.5:
+             # ROI too small or offscreen? Fallback might be needed, or just return None
+             return None
 
-        # detect circular balls
-        circles = cv.HoughCircles(
-            blurred, cv.HOUGH_GRADIENT, dp=1.2, minDist=20,
-            param1=50, param2=10, minRadius=10, maxRadius=25
-        )
-
-        if circles is not None:
-            circles = np.uint16(np.around(circles))
-            # Take the circle closest to the center of the ROI
-            best_circle = circles[0][0]
-            cx, cy, r = best_circle
-            
-            # Sample the color from the center of the detected circle
-            # We use the original BGR ROI for color sampling
-            # ball_color_bgr = roi[cy, cx]
-            return (x - roi_size + cx, y - roi_size + cy)
-
-        return None
-
-    def get_current_ball(self, frame):
-        """
-        Detects the partially visible ball in the frog's mouth using 
-        Edge Coverage analysis.
-        """
-        if self.frog_center is None:
-            return None
-
-        fx, fy = self.frog_center
-        # 1. Define ROI (Region of Interest) around the frog's mouth area
-        roi_size = 100
-        h, w = frame.shape[:2]
-        y1, y2 = max(0, fy - roi_size), min(h, fy + roi_size)
-        x1, x2 = max(0, fx - roi_size), min(w, fx + roi_size)
         roi = frame[y1:y2, x1:x2]
-
-        if roi.size == 0:
+        gray_roi = cv.cvtColor(roi, cv.COLOR_BGR2GRAY)
+        
+        kp_roi, des_roi = self.detector.detectAndCompute(gray_roi, None)
+        
+        if des_roi is None or len(des_roi) < self.min_match_count:
             return None
 
-        # 2. Preprocess: Grayscale -> Blur -> Canny Edges
-        gray = cv.cvtColor(roi, cv.COLOR_BGR2GRAY)
-        blur = cv.GaussianBlur(gray, (5, 5), 0)
-        edges = cv.Canny(blur, 80, 160)
-        # 3. Detect circle candidates (Hough)
-        # minDist and param2 are tuned for small ROIs
-        plt.imshow(edges)
-        circles = cv.HoughCircles(
-            blur, cv.HOUGH_GRADIENT, dp=1.2, minDist=30,
-            param1=160, param2=15, minRadius=15, maxRadius=30
-        )
+        best_match_count = 0
+        best_good_matches = []
+        best_ref = None
 
-        if circles is not None:
-            circles = np.uint16(np.around(circles))
+        for ref in self.references:
+            matches = self.matcher.knnMatch(ref['des'], des_roi, k=2)
+            good_matches = []
+            for m, n in matches:
+                if m.distance < 0.7 * n.distance:
+                    good_matches.append(m)
             
-            best_ball = None
-            max_coverage = 0
+            if len(good_matches) > best_match_count:
+                best_match_count = len(good_matches)
+                best_good_matches = good_matches
+                best_ref = ref
+        
+        if best_ref is not None and best_match_count >= self.min_match_count:
+            src_pts = np.float32([best_ref['kp'][m.queryIdx].pt for m in best_good_matches]).reshape(-1, 1, 2)
+            dst_pts = np.float32([kp_roi[m.trainIdx].pt for m in best_good_matches]).reshape(-1, 1, 2)
 
-            for c in circles[0]:
-                cx, cy, r = c
+            M, mask = cv.findHomography(src_pts, dst_pts, cv.RANSAC, 5.0)
+            
+            if M is not None:
+                angle_rad = np.arctan2(M[1, 0], M[0, 0])
+                angle_deg = np.degrees(angle_rad)
+                self.last_angle = angle_deg
                 
-                # 4. Measure circle edge coverage
-                coverage = self._calculate_edge_coverage(edges, cx, cy, r)
+                if debug:
+                    cv.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 255), 2)
+                    cv.putText(frame, f"Angle(ROI): {angle_deg:.1f}", (x1, y1-10), cv.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1)
 
-                # Classify: 0.30 - 0.70 is typical for the 'half' ball in the mouth
-                if 0.30 < coverage < 0.60:
-                    if coverage > max_coverage:
-                        max_coverage = coverage
-                        # Map ROI coordinates back to global frame coordinates
-                        best_ball = (int(cx + x1),int(cy+y1),int(r), float(coverage))
+                return angle_deg
 
-            return best_ball
         return None
 
-    def _calculate_edge_coverage(self, edges, cx, cy, r):
-        samples = max(120, int(2 * np.pi * r))
-        angles = np.linspace(0, 2*np.pi, samples)
-
-        px = (cx + r * np.cos(angles)).astype(int)
-        py = (cy + r * np.sin(angles)).astype(int)
-
-        valid = (
-            (px >= 0) & (px < edges.shape[1]) &
-            (py >= 0) & (py < edges.shape[0])
-        )
-        px, py = px[valid], py[valid]
-
-        if len(px) == 0:
-            return 0.0
-
-        hits = np.count_nonzero(edges[py, px])
-        return hits / len(px)
+    def _draw_debug(self, frame, dst, cx, cy, angle):
+        cv.polylines(frame, [np.int32(dst)], True, (0, 255, 0), 3, cv.LINE_AA)
+        cv.circle(frame, (cx, cy), 10, (0, 0, 255), -1)
+        cv.putText(frame, f"Angle: {angle:.2f}", (cx + 20, cy), cv.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
+        cv.imshow("Frog Debug (SIFT)", frame)
