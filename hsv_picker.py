@@ -24,12 +24,15 @@ if __name__ == "__main__":
     window_name = "HSV Picker"
     latest_frame = {"frame": None}
 
-    detector = GameWindowDetector()
-
+    game1 = "images/game_template.png"
+    header1 = "images/header_template.png"
+    game2 = "images/game_template_2.png"
+    header2 = "images/header_template_2.png"
+    window_detector = GameWindowDetector(game_path=game2, template_path=header2)
     cv.namedWindow(window_name, cv.WINDOW_NORMAL)
     cv.setMouseCallback(window_name, print_hsv_at_click, latest_frame)
 
-    @runWindowDetection(detector)
+    @runWindowDetection(window_detector)
     def processing_pipeline(frame):
         latest_frame["frame"] = frame
         cv.imshow(window_name, frame)
