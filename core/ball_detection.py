@@ -1,7 +1,7 @@
 import cv2 as cv
 import numpy as np
 
-from core.color_recognition import ColorClassifier
+from core.colors import colors
 
 
 class BallDetector:
@@ -23,7 +23,7 @@ class BallDetector:
         # Color-first segmentation
         self.use_color_mask = True
         self.color_mask_kernel = (5, 5)
-        self.color_classifier = ColorClassifier()
+        self.colors = colors
 
         # Temporal tracking
         self.enable_tracking = True
@@ -134,7 +134,7 @@ class BallDetector:
         hsv = cv.cvtColor(frame, cv.COLOR_BGR2HSV)
         mask = None
 
-        for low, high in self.color_classifier.colors.values():
+        for low, high in self.colors.values():
             lower = np.array(low, dtype=np.uint8)
             upper = np.array(high, dtype=np.uint8)
             current = cv.inRange(hsv, lower, upper)
