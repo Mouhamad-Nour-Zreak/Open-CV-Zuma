@@ -24,7 +24,7 @@ def draw_results(frame, balls):
 if __name__ == "__main__":
     window_detector = GameWindowDetector()
     ball_detector = BallDetector()
-    # ball_detector.init_tuner()
+    ball_detector.init_tuner()
 
     print("System Running: Standard Ball Detection Mode")
 

@@ -8,8 +8,8 @@ class BallDetector:
     def __init__(self):
         
         self.rel_min_dist = 0.025  
-        self.rel_min_rad = 0.016  
-        self.rel_max_rad = 0.020 
+        self.rel_min_rad = 0.015  
+        self.rel_max_rad = 0.022 
 
         self.param1 = 50
         self.param2 = 20
@@ -232,12 +232,14 @@ class BallDetector:
 
         height, width = frame.shape[:2]
 
-        min_dist = int(width * self.rel_min_dist)
+        # min_dist = int(width * self.rel_min_dist)
+
+        min_dist = int(width * self.rel_min_dist * 0.6)
         min_radius = int(width * self.rel_min_rad)
         max_radius = int(width * self.rel_max_rad)
 
-        if min_dist < 10:
-            min_dist = 10
+        if min_dist < 1:
+            min_dist = 1
 
         gray = cv.cvtColor(frame, cv.COLOR_BGR2GRAY)
 
@@ -249,6 +251,9 @@ class BallDetector:
         if mask is not None:
             blurred = cv.bitwise_and(blurred, blurred, mask=mask)
 
+        cv.imshow("DEBUG: Color Mask", mask)
+        cv.imshow("DEBUG: Color Blurred", blurred)
+        
         circles = cv.HoughCircles(
             blurred,
             cv.HOUGH_GRADIENT,
