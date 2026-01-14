@@ -1,100 +1,40 @@
 import cv2 as cv
-import numpy as np
 from core.window_detection import GameWindowDetector, runWindowDetection
 from core.ball_detection import BallDetector
-from core.color_recognition import ColorClassifier
-from core.path_detection import PathDetection
 
 
-def draw_results(frame, labeled_balls):
-    for ball in labeled_balls:
-        x, y, r = ball["x"], ball["y"], ball["r"]
-        color_name = ball["color_name"]
-        disp_color = ball["display_color"]
+def draw_results(frame, balls):
+    if balls is None or len(balls) == 0:
+        return frame
 
-        cv.circle(frame, (x, y), r, (255, 255, 255), 2)
-        cv.circle(frame, (x, y), 2, disp_color, 3)
-        cv.putText(
-            frame,
-            color_name,
-            (x - 15, y - r - 5),
-            cv.FONT_HERSHEY_SIMPLEX,
-            0.5,
-            disp_color,
-            2,
-        )
+    for ball in balls:
+        # BallDetector returns [x, y, r] in a numpy array
+        x = int(ball[0])
+        y = int(ball[1])
+        r = int(ball[2])
+
+        # Draw circle (Green)
+        cv.circle(frame, (x, y), r, (0, 255, 0), 2)
+        # Draw center (Red)
+        cv.circle(frame, (x, y), 3, (0, 0, 255), -1)
+    
     return frame
 
 
 if __name__ == "__main__":
-    detector = GameWindowDetector()
+    window_detector = GameWindowDetector()
     ball_detector = BallDetector()
-    color_classifier = ColorClassifier()
-    path_detector = PathDetection()
+    # ball_detector.init_tuner()
 
-    print("System Running: Geometric Consensus + Color Validation + Path Filtering Mode")
-    
-    path_detected = False
-    path_vis = None
+    print("System Running: Standard Ball Detection Mode")
 
-    @runWindowDetection(detector)
+    @runWindowDetection(window_detector)
     def processing_pipeline(frame):
-        global path_detected
-        global path_vis
-
-        # 0. Path Initialization (Run Once)
-        if not path_detected:
-            print("Attempting to map the path...")
-            dist_map = path_detector.get_path_distance_map(frame)
-            if dist_map is not None:
-                ball_detector.set_path_distance_map(dist_map)
-                path_detected = True
-                print("Path mapped successfully! Distance Filter Active.")
-                
-                # Create Visualization: Distance Map -> Color Heatmap
-                # Normalize distance to 0-255 range for visibility
-                norm_dist = cv.normalize(dist_map, None, 0, 255, cv.NORM_MINMAX)
-                norm_dist = np.uint8(norm_dist)
-                # Invert so path (low distance) is hot/bright or use specific colormap
-                # BONE: White(low) -> Black(high). Path will be white.
-                path_vis = cv.applyColorMap(norm_dist, cv.COLORMAP_MAGMA)
-                cv.putText(path_vis, "Path Distance Map", (10, 30), 
-                           cv.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
-            else:
-                print("Path detection failed. Retrying next frame...")
-
-        # 1. Geometric Stage: Detection + Size Filtering + Path Filtering
-        size_filtered_circles = ball_detector.detect(frame)
-
-        # 2. Color Stage: Matching + Color Outlier Rejection
-        final_balls = color_classifier.validate_and_classify(
-            frame, size_filtered_circles
-        )
-
-        # 2.5 Motion Learning: Update Path
-        if path_detected:
-            new_map = path_detector.update_path_with_motion(final_balls)
-            if new_map is not None:
-                # Update logic
-                ball_detector.set_path_distance_map(new_map)
-                
-                # Update Visualization
-                norm_dist = cv.normalize(new_map, None, 0, 255, cv.NORM_MINMAX)
-                norm_dist = np.uint8(norm_dist)
-                path_vis = cv.applyColorMap(norm_dist, cv.COLORMAP_JET)
-                cv.putText(path_vis, "Path Distance Map (Learning)", (10, 30), 
-                           cv.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
-                # print("Path Updated via Motion!") # Optional: Reduce console spam
-
-        # 3. Final Drawing
-        output = draw_results(frame, final_balls)
+        ball_detector.update_from_tuner()
+        detected_balls = ball_detector.detect(frame)
+        output_frame = draw_results(frame, detected_balls)
         
-        # Combine Output with Path Visualization if available
-        if path_vis is not None:
-            # Ensure dimensions match (should match as frame size is constant)
-            combined_view = np.hstack([output, path_vis])
-            cv.imshow("Zuma Vision Bot", combined_view)
-        else:
-            cv.imshow("Zuma Vision Bot", output)
+        # Display main output
+        cv.imshow("Zuma Vision Bot", output_frame)
 
     processing_pipeline()
