@@ -10,7 +10,7 @@ class ColorClassifier:
 
         self.colors = {
             "Red": ([0, 60, 40], [10, 255, 255]),
-            "Orange": ([11, 70, 70], [22, 150, 150]),
+            # "Orange": ([11, 100, 100], [22, 255, 255]),
             "Blue": ([100, 40, 40], [135, 255, 255]),
             "Green": ([50, 40, 40], [85, 255, 255]),
             "Yellow": ([15, 60, 60], [45, 255, 255]),
@@ -21,20 +21,18 @@ class ColorClassifier:
             # "Light Green": ([40, 20, 120], [80, 120, 255]),
         }
 
-
         self.display_colors = {
             "Red": (0, 0, 255),
-            "Orange": (0, 165, 255),
+            # "Orange": (0, 165, 255),
             "Blue": (255, 0, 0),
             "Green": (0, 255, 0),
             "Yellow": (0, 255, 255),
             "Purple": (255, 0, 255),
-            "Cyan": (255, 255, 0),
-            "Pink": (180, 105, 255),
-            "Beige": (150, 200, 220),
-            "Light Green": (144, 238, 144),
+            # "Cyan": (255, 255, 0),
+            # "Pink": (180, 105, 255),
+            # "Beige": (150, 200, 220),
+            # "Light Green": (144, 238, 144),
         }
-
 
     def validate_and_classify(self, frame, geometric_candidates):
         final_balls = []
@@ -53,7 +51,7 @@ class ColorClassifier:
             y_min, y_max = int(y - r), int(y + r)
             x_min, x_max = int(x - r), int(x + r)
             roi = hsv_frame[y_min:y_max, x_min:x_max]
-            
+
             roi_h, roi_w = roi.shape[:2]
             mask = np.zeros((roi_h, roi_w), dtype=np.uint8)
             cv.circle(mask, (int(roi_w//2), int(roi_h//2)), int(r * 0.8), 255, -1)
@@ -61,7 +59,7 @@ class ColorClassifier:
             best_color = None
             max_pixels = 0
             total_pixels = cv.countNonZero(mask)
-            
+
             if total_pixels == 0: continue
 
             for name, (lower, upper) in self.colors.items():

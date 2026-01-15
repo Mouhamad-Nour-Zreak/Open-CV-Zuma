@@ -3,16 +3,25 @@ import math
 import time
 import pyautogui
 import numpy as np
+from collections import deque
 from core.window_detection import GameWindowDetector, runWindowDetection
 from core.ball_detection import BallDetector
 from core.frog_detection import FrogDetector
+
+# Optimization for fast clicking
+pyautogui.PAUSE = 0
 
 # Global State for Game Logic
 current_mouth_color = None
 previous_mouth_color = None
 frame_counter = 0
 shot_cooldown_end = 0.0
-previous_balls = [] # For velocity calculation
+balls_history = deque(maxlen=5) # Stores (timestamp, balls_list)
+last_target_angle = None
+
+# Tunable Physics Constants
+SHOT_SPEED = 1500.0 # Pixels per second
+LATENCY = 0.15      # Seconds (Processing + Input delay)
 
 def draw_results(frame, balls):
     if balls is None or len(balls) == 0:
@@ -27,10 +36,6 @@ def draw_results(frame, balls):
 
         # Draw circle
         cv.circle(frame, (x, y), r, display_color, 2)
-        # Draw center
-        # cv.circle(frame, (x, y), 3, (0, 0, 255), -1)
-        # Text
-        # cv.putText(frame, color_name, (x - 10, y - r - 5), cv.FONT_HERSHEY_SIMPLEX, 0.5, display_color, 2)
         
     return frame
 
@@ -93,41 +98,71 @@ def is_line_of_fire_clear(frog_center, target, all_balls):
                 
     return True
 
-def calculate_chain_velocity(current_balls, prev_balls):
+def assign_ball_velocities(current_balls, history, current_time):
     """
-    Calculates the average velocity vector (dx, dy) of the ball chain.
+    Assigns (vx, vy) in pixels/second to each ball in current_balls based on history.
     """
-    if not prev_balls or not current_balls:
-        return 0.0, 0.0
-    
-    total_dx = 0
-    total_dy = 0
-    matches = 0
-    
-    # Simple nearest neighbor matching
-    # Optimization: Only check closest few to avoid O(N^2)
+    if not current_balls:
+        return
+
+    # If no history, assume 0 velocity
+    if len(history) < 1:
+        for b in current_balls:
+            b['vx'] = 0.0
+            b['vy'] = 0.0
+        return
+
     for curr in current_balls:
-        best_dist = 20.0 # Max distance to consider a match (prev frame)
-        best_prev = None
+        # Trace this ball back in time
+        trace = [(current_time, curr)]
+        last_match = curr
         
-        for prev in prev_balls:
-            # Quick check same color (optional, but helps robustness)
-            if curr['color_name'] != prev['color_name']: continue
+        # Look back up to 5 frames
+        # history is a deque of (timestamp, balls_list)
+        for i in range(1, len(history) + 1):
+            t_prev, prev_balls = history[-i]
+            best_dist = 20.0
+            match = None
             
-            d = math.hypot(curr['x'] - prev['x'], curr['y'] - prev['y'])
-            if d < best_dist:
-                best_dist = d
-                best_prev = prev
-        
-        if best_prev:
-            total_dx += (curr['x'] - best_prev['x'])
-            total_dy += (curr['y'] - best_prev['y'])
-            matches += 1
+            for prev in prev_balls:
+                if prev['color_name'] != last_match['color_name']:
+                    continue
+                
+                d = math.hypot(prev['x'] - last_match['x'], prev['y'] - last_match['y'])
+                if d < best_dist:
+                    best_dist = d
+                    match = prev
             
-    if matches == 0:
-        return 0.0, 0.0
+            if match:
+                trace.append((t_prev, match))
+                last_match = match
+            else:
+                break
         
-    return total_dx / matches, total_dy / matches
+        if len(trace) < 2:
+            curr['vx'] = 0.0
+            curr['vy'] = 0.0
+            continue
+
+        # Calculate average velocity from oldest matched point to current
+        t_oldest, oldest = trace[-1]
+        
+        dt = current_time - t_oldest
+        if dt <= 0:
+            curr['vx'] = 0.0
+            curr['vy'] = 0.0
+            continue
+
+        total_dx = curr['x'] - oldest['x']
+        total_dy = curr['y'] - oldest['y']
+        
+        # Stationary Check (if moved less than 1.5 pixels total)
+        if math.hypot(total_dx, total_dy) < 1.5:
+            curr['vx'] = 0.0
+            curr['vy'] = 0.0
+        else:
+            curr['vx'] = total_dx / dt
+            curr['vy'] = total_dy / dt
 
 if __name__ == "__main__":
     game1 = "images/game_template.png"
@@ -137,84 +172,94 @@ if __name__ == "__main__":
     window_detector = GameWindowDetector(game_path=game1 , template_path=header1)
     ball_detector = BallDetector()
     frog_detector = FrogDetector()
-    # ball_detector.init_tuner()
 
     print("System Running: Standard Ball Detection Mode")
+    print("Controls:")
+    print("  [ / ] : Adjust Shot Speed")
+    print("  - / = : Adjust Latency")
 
     @runWindowDetection(window_detector)
     def processing_pipeline(frame):
-        global current_mouth_color, previous_mouth_color, frame_counter, shot_cooldown_end, previous_balls
+        global current_mouth_color, previous_mouth_color, frame_counter, shot_cooldown_end, balls_history, SHOT_SPEED, LATENCY, last_target_angle
 
-        # ball_detector.update_from_tuner()
+        current_time = time.time()
+        
         detected_balls = ball_detector.detect(frame)
-
         classified_balls = ball_detector.color_classifier.validate_and_classify(frame, detected_balls)
 
-        # Calculate Chain Velocity
-        vel_x, vel_y = calculate_chain_velocity(classified_balls, previous_balls)
-        previous_balls = classified_balls # Update for next frame
+        # 1. Assign Velocities (Time-based)
+        assign_ball_velocities(classified_balls, balls_history, current_time)
 
-        # 1. Try to track angle (Fast)
+        # 2. Append current frame to history
+        balls_history.append((current_time, classified_balls))
+
+        # Frog Detection
         frog_angle = frog_detector.get_angle(frame)
-
-        # 2. If tracking failed (or first run), find position (Slow)
         if frog_angle is None:
             frog_detector.detect_position(frame)
 
-        # 3. Visualization & Logic
+        # Logic
         if frog_detector.last_position:
             cx, cy = frog_detector.last_position
-            # Draw circle around frog
             cv.circle(frame, (cx, cy), 20, (255, 0, 0), 2)
-
-            # Visualize Angle
+            
             if frog_detector.last_angle is not None:
                 angle_rad = math.radians(frog_detector.last_angle)
                 end_x = int(cx + 40 * math.cos(angle_rad))
                 end_y = int(cy + 40 * math.sin(angle_rad))
                 cv.line(frame, (cx, cy), (end_x, end_y), (0, 0, 255), 2)
 
-            # --- GAMEPLAY LOGIC ---
-
             c_name, c_rgb = frog_detector.get_mouth_color(frame)
             current_mouth_color = c_name if c_name != "Unknown" else None
 
-            # Frame Consistency Check
             if current_mouth_color and current_mouth_color == previous_mouth_color:
                 frame_counter += 1
             else:
                 frame_counter = 0
                 previous_mouth_color = current_mouth_color
 
-            # Visualize Status
-            display_text = f"Mouth: {current_mouth_color} ({frame_counter})"
-            cv.putText(
-                frame,
-                display_text,
-                (cx - 30, cy - 30),
-                cv.FONT_HERSHEY_SIMPLEX,
-                0.6,
-                c_rgb,
-                2,
-            )
+            # Status & Tuning UI
+            cv.putText(frame, f"Mouth: {current_mouth_color}", (cx - 30, cy - 30), cv.FONT_HERSHEY_SIMPLEX, 0.6, c_rgb, 2)
+            cv.putText(frame, f"Speed: {int(SHOT_SPEED)} px/s | Latency: {LATENCY:.2f}s", (10, 30), cv.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
 
             # Shooting Logic
-            if frame_counter >= 10 and current_mouth_color:
-                # 1. Filter balls by color
+            if frame_counter >= 10 and current_mouth_color: # Increased stability buffer
                 targets = [b for b in classified_balls if b['color_name'] == current_mouth_color]
 
                 if targets:
-                    # 2. Find Best Target (Prioritize Clusters > Proximity)
                     best_target = None
                     best_score = -float('inf')
                     best_cluster_size = 0
                     
                     for t in targets:
-                        # Collision Check (Crossed Roads)
-                        if not is_line_of_fire_clear((cx, cy), t, classified_balls):
+                        # PREDICTIVE CALCULATION (Time-based)
+                        dist_to_frog = math.hypot(t['x'] - cx, t['y'] - cy)
+                        time_to_impact = (dist_to_frog / SHOT_SPEED) + LATENCY
+
+                        # Project this target
+                        t_future = t.copy()
+                        t_future['x'] += t['vx'] * time_to_impact
+                        t_future['y'] += t['vy'] * time_to_impact
+
+                        # Project obstacles
+                        obstacles_future = []
+                        target_future_ref = None
+                        
+                        for b in classified_balls:
+                            f_ball = b.copy()
+                            f_ball['x'] += b['vx'] * time_to_impact
+                            f_ball['y'] += b['vy'] * time_to_impact
+                            
+                            if b is t:
+                                target_future_ref = f_ball
+                            
+                            obstacles_future.append(f_ball)
+
+                        # Line of Fire Check
+                        if not is_line_of_fire_clear((cx, cy), target_future_ref, obstacles_future):
                             continue
 
-                        # A. Calculate Cluster Size (Neighbors of same color)
+                        # Scoring
                         neighbor_count = 0
                         for other in classified_balls:
                             if other is t: continue
@@ -223,77 +268,71 @@ if __name__ == "__main__":
                                 if d < (t['r'] * 3.0):
                                     neighbor_count += 1
                         
-                        # B. Calculate Distance to Frog
-                        dist_to_frog = math.hypot(t['x'] - cx, t['y'] - cy)
-                        
-                        # C. Score
                         score = (neighbor_count * 500) - dist_to_frog
-                        
                         if score > best_score:
                             best_score = score
                             best_target = t
                             best_cluster_size = neighbor_count + 1
 
                     if best_target:
-                        # PREDICTIVE AIMING
-                        # Estimate time to impact
+                        # FINAL PREDICTION
                         dist_to_target = math.hypot(best_target['x'] - cx, best_target['y'] - cy)
-                        shot_speed_pps = 25.0 # Pixels per frame (Estimated shot speed - TUNE THIS)
-                        time_to_impact = dist_to_target / shot_speed_pps
+                        time_to_impact = (dist_to_target / SHOT_SPEED) + LATENCY
                         
-                        # Calculate Future Position
-                        future_x = best_target['x'] + (vel_x * time_to_impact)
-                        future_y = best_target['y'] + (vel_y * time_to_impact)
+                        future_x = best_target['x'] + (best_target['vx'] * time_to_impact)
+                        future_y = best_target['y'] + (best_target['vy'] * time_to_impact)
                         
-                        # Visualize Prediction
-                        cv.circle(frame, (int(future_x), int(future_y)), 5, (0, 255, 255), -1) # Yellow dot for prediction
-
-                        # Calculate Click Coordinates (Safe Radius based on FUTURE position)
+                        # Calculate Click Coordinates & Angle
                         dx = future_x - cx
                         dy = future_y - cy
-                        angle = math.atan2(dy, dx)
+                        target_angle = math.atan2(dy, dx)
                         
-                        click_radius = 120 # Pixels from frog center
-                        click_x = int(cx + click_radius * math.cos(angle))
-                        click_y = int(cy + click_radius * math.sin(angle))
-
-                        # Draw Line to Target and Click Marker
+                        # Visuals
+                        cv.circle(frame, (int(future_x), int(future_y)), 6, (0, 0, 255), -1) 
                         cv.line(frame, (cx, cy), (int(future_x), int(future_y)), (0, 255, 255), 2)
+
+                        click_radius = 120
+                        click_x = int(cx + click_radius * math.cos(target_angle))
+                        click_y = int(cy + click_radius * math.sin(target_angle))
                         cv.drawMarker(frame, (click_x, click_y), (0, 0, 255), cv.MARKER_CROSS, 10, 2)
 
-                        # 3. Execute Shot (if cooldown passed)
-                        if time.time() > shot_cooldown_end:
-                            # Map Frame Coordinates -> Screen Coordinates
+                        # Stability Check
+                        is_stable = False
+                        if last_target_angle is not None:
+                            # Check angle difference (handle wrap-around for atan2)
+                            diff = abs(target_angle - last_target_angle)
+                            if diff > math.pi: diff = 2*math.pi - diff
+                            
+                            if diff < 0.05: # ~3 degrees tolerance
+                                is_stable = True
+                        
+                        last_target_angle = target_angle
+
+                        if time.time() > shot_cooldown_end and is_stable:
                             if window_detector.game_area:
                                 g_left = window_detector.game_area['left']
                                 g_top = window_detector.game_area['top']
                                 g_w = window_detector.game_area['width']
                                 g_h = window_detector.game_area['height']
-
-                                ref_w = window_detector.REF_GAME_W
-                                ref_h = window_detector.REF_GAME_H
-
-                                # Scale factor
+                                ref_w, ref_h = window_detector.REF_GAME_W, window_detector.REF_GAME_H
+                                
                                 scale_x = g_w / ref_w
                                 scale_y = g_h / ref_h
 
                                 screen_click_x = g_left + (click_x * scale_x)
                                 screen_click_y = g_top + (click_y * scale_y)
 
-                                # Perform Click
                                 pyautogui.moveTo(screen_click_x, screen_click_y)
                                 pyautogui.click()
-                                print(f"SHOT FIRED at {current_mouth_color} ball! (Cluster: {best_cluster_size})")
-
-                                # Reset State
+                                print(f"SHOT FIRED! Time: {time_to_impact:.3f}s")
+                                
                                 current_mouth_color = None
                                 previous_mouth_color = None
                                 frame_counter = 0
-                                shot_cooldown_end = time.time() + 0.6  # 600s cooldown
+                                shot_cooldown_end = time.time() + 0.2 # Increased safety buffer
 
-        # output_frame = draw_results(frame, classified_balls)
-
-        # Display main output
-        cv.imshow("Zuma Vision Bot", frame)
+        output_frame = draw_results(frame, classified_balls)
+        cv.imshow("Zuma Vision Bot", output_frame)
+        
 
     processing_pipeline()
