@@ -27,7 +27,7 @@ class BallDetector:
 
         # Temporal tracking
         self.enable_tracking = True
-        self.track_max_missed = 4
+        self.track_max_missed = 2
         self.track_max_dist_ratio = 1.2
         self.track_smoothing = 0.5
         self._tracks = []
