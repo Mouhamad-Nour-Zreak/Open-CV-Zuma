@@ -21,7 +21,7 @@ last_target_angle = None
 
 # Tunable Physics Constants
 SHOT_SPEED = 1500.0 # Pixels per second
-LATENCY = 0.15      # Seconds (Processing + Input delay)
+LATENCY = 0.0      # Seconds (Processing + Input delay)
 
 def draw_results(frame, balls):
     if balls is None or len(balls) == 0:
@@ -173,11 +173,6 @@ if __name__ == "__main__":
     ball_detector = BallDetector()
     frog_detector = FrogDetector()
 
-    print("System Running: Standard Ball Detection Mode")
-    print("Controls:")
-    print("  [ / ] : Adjust Shot Speed")
-    print("  - / = : Adjust Latency")
-
     @runWindowDetection(window_detector)
     def processing_pipeline(frame):
         global current_mouth_color, previous_mouth_color, frame_counter, shot_cooldown_end, balls_history, SHOT_SPEED, LATENCY, last_target_angle
@@ -223,7 +218,7 @@ if __name__ == "__main__":
             cv.putText(frame, f"Speed: {int(SHOT_SPEED)} px/s | Latency: {LATENCY:.2f}s", (10, 30), cv.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
 
             # Shooting Logic
-            if frame_counter >= 10 and current_mouth_color: # Increased stability buffer
+            if frame_counter >= 5 and current_mouth_color: # Increased stability buffer
                 targets = [b for b in classified_balls if b['color_name'] == current_mouth_color]
 
                 if targets:
@@ -322,8 +317,8 @@ if __name__ == "__main__":
                                 screen_click_x = g_left + (click_x * scale_x)
                                 screen_click_y = g_top + (click_y * scale_y)
 
-                                pyautogui.moveTo(screen_click_x, screen_click_y)
-                                pyautogui.click()
+                                # pyautogui.moveTo(screen_click_x, screen_click_y)
+                                # pyautogui.click()
                                 print(f"SHOT FIRED! Time: {time_to_impact:.3f}s")
                                 
                                 current_mouth_color = None
